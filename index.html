@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>大梦打砖块</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM (UMD Global build) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel Standalone (for JSX) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+      body, html {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #0f172a; /* slate-900 */
+        touch-action: none; /* Prevent default touch actions like scrolling */
+        user-select: none;
+        -webkit-user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      #root {
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+    <div id="root">
+        <!-- Loading Fallback -->
+        <div style="height: 100%; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #94a3b8;">
+            <div style="font-size: 24px; font-weight: bold; margin-bottom: 16px;">正在加载游戏资源...</div>
+            <div style="font-size: 14px;">请确保网络畅通</div>
+        </div>
+    </div>
+
+    <script type="text/babel">
+        // --- PRELUDE: Globals ---
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // --- ICONS (Inline SVGs) ---
+        const Icons = {
+            Play: ({ size = 24, className = "" }) => (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            ),
+            Upload: ({ size = 24, className = "" }) => (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            ),
+            User: ({ size = 24, className = "" }) => (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            ),
+            ArrowLeft: ({ size = 24, className = "" }) => (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            ),
+            RefreshCw: ({ size = 24, className = "" }) => (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+            )
+        };
+
+        // --- GAME CONFIG ---
+        const CONFIG = {
+            ballRadius: 8,
+            brickHeight: 30,
+            brickGutter: 2,
+            cols: 7,
+            speed: 12,
+        };
+
+        // --- COMPONENTS ---
+
+        // 1. Welcome Screen
+        const WelcomeScreen = ({ onStart, existingImage }) => {
+            const [image, setImage] = useState(existingImage);
+            const fileInputRef = useRef(null);
+
+            const handleFileChange = (e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        setImage(reader.result);
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const handleUploadClick = () => {
+                fileInputRef.current?.click();
+            };
+
+            const handleUseDefault = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 100;
+                canvas.height = 100;
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    ctx.fillStyle = '#4ade80';
+                    ctx.beginPath();
+                    ctx.arc(50, 50, 50, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#1e293b';
+                    ctx.font = 'bold 40px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('梦', 50, 52);
+                    setImage(canvas.toDataURL());
+                }
+            };
+
+            const handleStart = () => {
+                if (image) onStart(image);
+            };
+
+            return (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 text-white p-6 z-50">
+                    <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md">
+                        <h1 className="text-4xl font-bold mb-2 text-green-400 tracking-wider text-center drop-shadow-lg">大梦打砖块</h1>
+                        <p className="text-slate-400 mb-10 text-center text-sm">
+                            上传一张大梦的照片作为弹珠<br/>开启你的弹射之旅！
+                        </p>
+
+                        <div className="mb-10 relative group cursor-pointer" onClick={handleUploadClick}>
+                            <div 
+                                className={`w-40 h-40 rounded-full border-4 ${image ? 'border-green-500' : 'border-slate-600'} flex items-center justify-center overflow-hidden bg-slate-800 shadow-[0_0_25px_rgba(74,222,128,0.2)] hover:border-green-400 transition-all duration-300 relative z-10`}
+                            >
+                                {image ? (
+                                    <img src={image} alt="Game Ball" className="w-full h-full object-cover" />
+                                ) : (
+                                    <div className="flex flex-col items-center text-slate-500 group-hover:text-green-400 transition-colors">
+                                        <Icons.Upload size={40} className="mb-2" />
+                                        <span className="text-sm font-bold">点击上传图片</span>
+                                    </div>
+                                )}
+                            </div>
+                            
+                            {!image && (
+                                <>
+                                    <div className="absolute inset-0 rounded-full border border-slate-700 animate-[ping_3s_linear_infinite] opacity-30"></div>
+                                    <div className="absolute inset-0 rounded-full border border-slate-600 animate-[ping_3s_linear_infinite_1.5s] opacity-20"></div>
+                                </>
+                            )}
+                        </div>
+
+                        <input 
+                            type="file" 
+                            ref={fileInputRef} 
+                            onChange={handleFileChange} 
+                            accept="image/*" 
+                            className="hidden" 
+                        />
+
+                        <div className="flex flex-col gap-4 w-full px-8">
+                            <button
+                                onClick={handleStart}
+                                disabled={!image}
+                                className={`w-full flex items-center justify-center gap-2 py-4 rounded-full font-bold text-xl transition-all transform active:scale-95 shadow-lg ${
+                                image 
+                                    ? 'bg-green-500 hover:bg-green-400 text-slate-900 shadow-green-500/30' 
+                                    : 'bg-slate-800 text-slate-600 cursor-not-allowed'
+                                }`}
+                            >
+                                <Icons.Play size={24} className="fill-current" />
+                                {image ? '开始游戏' : '请先上传图片'}
+                            </button>
+
+                            {!image && (
+                                <button 
+                                    onClick={handleUseDefault}
+                                    className="w-full py-3 rounded-full text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
+                                >
+                                    <Icons.User size={16} />
+                                    没有照片？使用默认头像试玩
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                    
+                    <div className="pb-8 text-slate-600 text-xs flex flex-col items-center gap-1">
+                        <p>拖动屏幕进行瞄准，松手发射</p>
+                    </div>
+                </div>
+            );
+        };
+
+        // 2. Game Canvas Logic
+        const GameCanvas = ({ ballImageSrc, onExit }) => {
+            const canvasRef = useRef(null);
+            const requestRef = useRef(0);
+            
+            // Game State Refs
+            const ballsRef = useRef([]);
+            const bricksRef = useRef([]);
+            const itemsRef = useRef([]);
+            
+            // Game Status
+            const [score, setScore] = useState(0);
+            const [level, setLevel] = useState(1);
+            const [gameOver, setGameOver] = useState(false);
+            const [ballCount, setBallCount] = useState(1);
+            const [isAiming, setIsAiming] = useState(false);
+            const [isShooting, setIsShooting] = useState(false);
+            
+            // Physics State
+            const launcherPos = useRef({ x: 0, y: 0 });
+            const nextLauncherX = useRef(null);
+            const aimVector = useRef({ x: 0, y: -1 });
+            const dimensions = useRef({ width: 0, height: 0 });
+            const ballImgRef = useRef(null);
+
+            // Initialize custom ball sprite
+            useEffect(() => {
+                const img = new Image();
+                // Important: Data URLs don't need crossOrigin, but if it was an external URL it would.
+                if (!ballImageSrc.startsWith('data:')) {
+                    img.crossOrigin = "Anonymous";
+                }
+                img.src = ballImageSrc;
+                img.onload = () => {
+                    const size = CONFIG.ballRadius * 4;
+                    const osCanvas = document.createElement('canvas');
+                    osCanvas.width = size;
+                    osCanvas.height = size;
+                    const ctx = osCanvas.getContext('2d');
+                    if (ctx) {
+                        ctx.beginPath();
+                        ctx.arc(size/2, size/2, size/2, 0, Math.PI * 2);
+                        ctx.closePath();
+                        ctx.clip();
+                        ctx.drawImage(img, 0, 0, size, size);
+                        ballImgRef.current = osCanvas;
+                    }
+                };
+            }, [ballImageSrc]);
+
+            // Level Generation
+            const generateLevel = (currentLevel, width, height) => {
+                const cols = CONFIG.cols;
+                const brickWidth = (width - (cols + 1) * CONFIG.brickGutter) / cols;
+                const newBricks = [];
+                const newItems = [];
+
+                // Shift existing
+                bricksRef.current.forEach(b => {
+                    b.row++;
+                    b.y += CONFIG.brickHeight + CONFIG.brickGutter;
+                });
+                itemsRef.current.forEach(i => {
+                    i.y += CONFIG.brickHeight + CONFIG.brickGutter;
+                });
+                
+                // Check Game Over
+                const deathLine = height - 100;
+                if (bricksRef.current.some(b => b.y + b.height > deathLine)) {
+                    setGameOver(true);
+                    return;
+                }
+
+                const createBrick = (col, row, w, lvl) => ({
+                    id: Math.random(),
+                    col, row,
+                    x: CONFIG.brickGutter + col * (w + CONFIG.brickGutter),
+                    y: CONFIG.brickGutter + row * (CONFIG.brickHeight + CONFIG.brickGutter) + 60,
+                    width: w,
+                    height: CONFIG.brickHeight,
+                    health: lvl,
+                    color: `hsl(${120 + (lvl * 5) % 60}, 100%, 50%)`
+                });
+
+                if (currentLevel === 1) {
+                    // Spiral/Ring Pattern
+                    for (let r = 0; r < 7; r++) {
+                        for (let c = 0; c < cols; c++) {
+                           if (r === 0 || r === 6 || c === 0 || c === cols - 1) {
+                                newBricks.push(createBrick(c, r, brickWidth, currentLevel));
+                           } else if ((r === 2 || r === 4 || c === 2 || c === cols - 3) && !(r === 3 && c === 3)) {
+                                if (c >= 2 && c <= cols -3 && r >= 2 && r <= 4) {
+                                    newBricks.push(createBrick(c, r, brickWidth, currentLevel));
+                                }
+                           }
+                        }
+                    }
+                } else {
+                    // Random Generation
+                    for (let c = 0; c < cols; c++) {
+                        const isItem = Math.random() < 0.1;
+                        const isBrick = Math.random() < 0.5;
+                        
+                        if (isItem) {
+                            newItems.push({
+                                id: Math.random(),
+                                x: CONFIG.brickGutter + c * (brickWidth + CONFIG.brickGutter) + brickWidth / 2,
+                                y: CONFIG.brickGutter + CONFIG.brickHeight / 2 + 60, 
+                                radius: 8,
+                                type: 'ADD_BALL'
+                            });
+                        } else if (isBrick) {
+                            newBricks.push(createBrick(c, 0, brickWidth, currentLevel));
+                        }
+                    }
+                }
+
+                bricksRef.current = [...newBricks, ...bricksRef.current];
+                itemsRef.current = [...newItems, ...itemsRef.current];
+            };
+
+            // Init Game
+            useEffect(() => {
+                if (!canvasRef.current) return;
+                const canvas = canvasRef.current;
+                
+                const handleResize = () => {
+                    const parent = canvas.parentElement;
+                    if (parent) {
+                        canvas.width = parent.clientWidth;
+                        canvas.height = parent.clientHeight;
+                        dimensions.current = { width: canvas.width, height: canvas.height };
+                        
+                        if (launcherPos.current.x === 0) {
+                            launcherPos.current = { x: canvas.width / 2, y: canvas.height - 20 };
+                        } else {
+                            launcherPos.current.y = canvas.height - 20;
+                        }
+                    }
+                };
+                window.addEventListener('resize', handleResize);
+                handleResize();
+
+                generateLevel(1, dimensions.current.width, dimensions.current.height);
+
+                return () => window.removeEventListener('resize', handleResize);
+            }, []);
+
+            // Main Game Loop
+            const update = useCallback(() => {
+                if (!canvasRef.current || gameOver) return;
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+
+                const width = canvas.width;
+                const height = canvas.height;
+
+                // Clear
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, width, height);
+
+                // Update Balls
+                let activeBallsCount = 0;
+
+                ballsRef.current.forEach(ball => {
+                    if (!ball.active) return;
+
+                    if (ball.delay > 0) {
+                        ball.delay--;
+                        activeBallsCount++;
+                        if (ball.delay === 0) {
+                            ball.position = { ...launcherPos.current };
+                        }
+                        return;
+                    }
+
+                    // Move
+                    ball.position.x += ball.velocity.x;
+                    ball.position.y += ball.velocity.y;
+                    activeBallsCount++;
+
+                    // Walls
+                    if (ball.position.x < CONFIG.ballRadius || ball.position.x > width - CONFIG.ballRadius) {
+                        ball.velocity.x *= -1;
+                        ball.position.x = Math.max(CONFIG.ballRadius, Math.min(ball.position.x, width - CONFIG.ballRadius));
+                    }
+                    if (ball.position.y < CONFIG.ballRadius) {
+                        ball.velocity.y *= -1;
+                        ball.position.y = CONFIG.ballRadius;
+                    }
+
+                    // Floor
+                    if (ball.position.y > height - CONFIG.ballRadius) {
+                        ball.active = false;
+                        ball.velocity = { x: 0, y: 0 };
+                        if (nextLauncherX.current === null) {
+                            nextLauncherX.current = ball.position.x;
+                        }
+                    }
+
+                    // Bricks
+                    for (let i = bricksRef.current.length - 1; i >= 0; i--) {
+                        const brick = bricksRef.current[i];
+                        const closestX = Math.max(brick.x, Math.min(ball.position.x, brick.x + brick.width));
+                        const closestY = Math.max(brick.y, Math.min(ball.position.y, brick.y + brick.height));
+                        const dx = ball.position.x - closestX;
+                        const dy = ball.position.y - closestY;
+                        
+                        if ((dx*dx + dy*dy) < (CONFIG.ballRadius * CONFIG.ballRadius)) {
+                            brick.health--;
+                            setScore(s => s + 1);
+
+                            if (Math.abs(dx) > Math.abs(dy)) ball.velocity.x *= -1;
+                            else ball.velocity.y *= -1;
+                            break;
+                        }
+                    }
+                    
+                    // Items
+                    for (let i = itemsRef.current.length - 1; i >= 0; i--) {
+                        const item = itemsRef.current[i];
+                        const dx = ball.position.x - item.x;
+                        const dy = ball.position.y - item.y;
+                        if ((dx*dx + dy*dy) < ((CONFIG.ballRadius + item.radius) ** 2)) {
+                            itemsRef.current.splice(i, 1);
+                            setBallCount(c => c + 1);
+                        }
+                    }
+                });
+
+                bricksRef.current = bricksRef.current.filter(b => b.health > 0);
+
+                if (isShooting && activeBallsCount === 0) {
+                    endTurn();
+                }
+
+                // --- DRAWING ---
+                
+                // Bricks
+                ctx.font = 'bold 14px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                bricksRef.current.forEach(brick => {
+                    ctx.fillStyle = brick.color;
+                    ctx.fillRect(brick.x + 1, brick.y + 1, brick.width - 2, brick.height - 2);
+                    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                    ctx.fillRect(brick.x + 4, brick.y + 4, brick.width - 8, brick.height - 8);
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText(brick.health, brick.x + brick.width / 2, brick.y + brick.height / 2);
+                });
+                
+                // Items
+                itemsRef.current.forEach(item => {
+                    ctx.beginPath();
+                    ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = '#F59E0B';
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = '#fff';
+                    ctx.stroke();
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText('+', item.x, item.y + 1);
+                });
+
+                // Balls
+                ballsRef.current.forEach(ball => {
+                    if (ball.active && ball.delay === 0) {
+                        if (ballImgRef.current) {
+                            ctx.drawImage(ballImgRef.current, ball.position.x - CONFIG.ballRadius, ball.position.y - CONFIG.ballRadius, CONFIG.ballRadius * 2, CONFIG.ballRadius * 2);
+                        } else {
+                            ctx.beginPath();
+                            ctx.arc(ball.position.x, ball.position.y, CONFIG.ballRadius, 0, Math.PI * 2);
+                            ctx.fillStyle = '#fff';
+                            ctx.fill();
+                        }
+                    }
+                });
+
+                // Launcher & Aim
+                if (!isShooting && !gameOver) {
+                    const lx = launcherPos.current.x;
+                    const ly = launcherPos.current.y;
+                    
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText(`x${ballCount}`, lx, ly + 25);
+
+                    if (ballImgRef.current) {
+                        ctx.drawImage(ballImgRef.current, lx - CONFIG.ballRadius, ly - CONFIG.ballRadius, CONFIG.ballRadius * 2, CONFIG.ballRadius * 2);
+                    } else {
+                        ctx.beginPath();
+                        ctx.arc(lx, ly, CONFIG.ballRadius, 0, Math.PI * 2);
+                        ctx.fillStyle = '#fff';
+                        ctx.fill();
+                    }
+
+                    if (isAiming) {
+                        ctx.beginPath();
+                        ctx.moveTo(lx, ly);
+                        ctx.lineTo(lx + aimVector.current.x * 500, ly + aimVector.current.y * 500);
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                        ctx.lineWidth = 2;
+                        ctx.setLineDash([5, 5]);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
+                }
+
+                requestRef.current = requestAnimationFrame(update);
+            }, [isShooting, gameOver, ballCount, isAiming]);
+
+            useEffect(() => {
+                requestRef.current = requestAnimationFrame(update);
+                return () => cancelAnimationFrame(requestRef.current);
+            }, [update]);
+
+            // Game Logic
+            const endTurn = () => {
+                setIsShooting(false);
+                if (nextLauncherX.current !== null) {
+                    launcherPos.current.x = nextLauncherX.current;
+                    nextLauncherX.current = null;
+                }
+                ballsRef.current = [];
+                const nextLevel = level + 1;
+                setLevel(nextLevel);
+                generateLevel(nextLevel, dimensions.current.width, dimensions.current.height);
+            };
+
+            const startShooting = () => {
+                if (isShooting || gameOver) return;
+                setIsShooting(true);
+                const len = Math.sqrt(aimVector.current.x ** 2 + aimVector.current.y ** 2);
+                const normalized = { 
+                    x: (aimVector.current.x / len) * CONFIG.speed, 
+                    y: (aimVector.current.y / len) * CONFIG.speed 
+                };
+                const newBalls = [];
+                for (let i = 0; i < ballCount; i++) {
+                    newBalls.push({
+                        id: i,
+                        position: { ...launcherPos.current },
+                        velocity: { ...normalized },
+                        active: true,
+                        delay: i * 5
+                    });
+                }
+                ballsRef.current = newBalls;
+            };
+
+            const handleStartInteraction = (cx, cy) => {
+                if (isShooting || gameOver) return;
+                setIsAiming(true);
+                handleMoveInteraction(cx, cy);
+            };
+
+            const handleMoveInteraction = (cx, cy) => {
+                if (!isAiming || isShooting) return;
+                const dx = cx - launcherPos.current.x;
+                const dy = cy - launcherPos.current.y;
+                if (dy > -10) return;
+                aimVector.current = { x: dx, y: dy };
+            };
+
+            const handleEndInteraction = () => {
+                if (!isAiming) return;
+                setIsAiming(false);
+                startShooting();
+            };
+
+            return (
+                <div className="relative w-full h-full bg-slate-900 overflow-hidden select-none">
+                    {/* HUD */}
+                    <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start text-white z-10 pointer-events-none">
+                        <div>
+                            <h2 className="text-3xl font-bold">{score}</h2>
+                            <p className="text-sm text-green-400">得分</p>
+                        </div>
+                        <div className="text-right">
+                            <h2 className="text-3xl font-bold">关卡 {level}</h2>
+                            <p className="text-sm text-blue-400">下轮球数: {ballCount + 1}</p>
+                        </div>
+                    </div>
+
+                    <button 
+                        onClick={onExit}
+                        className="absolute top-4 left-1/2 -translate-x-1/2 p-2 bg-slate-800 rounded-full text-white z-20 hover:bg-slate-700 pointer-events-auto"
+                    >
+                        <Icons.ArrowLeft size={20} />
+                    </button>
+
+                    {gameOver && (
+                        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm text-white">
+                            <h2 className="text-5xl font-bold text-red-500 mb-4">游戏结束</h2>
+                            <p className="text-2xl mb-8">最终得分: {score}</p>
+                            <button 
+                                onClick={onExit}
+                                className="flex items-center gap-2 bg-white text-black px-6 py-3 rounded-full font-bold hover:bg-gray-200 pointer-events-auto"
+                            >
+                                <Icons.RefreshCw size={20} />
+                                再试一次
+                            </button>
+                        </div>
+                    )}
+
+                    <canvas
+                        ref={canvasRef}
+                        className="w-full h-full touch-none cursor-crosshair"
+                        onTouchStart={e => handleStartInteraction(e.touches[0].clientX, e.touches[0].clientY)}
+                        onTouchMove={e => handleMoveInteraction(e.touches[0].clientX, e.touches[0].clientY)}
+                        onTouchEnd={handleEndInteraction}
+                        onMouseDown={e => handleStartInteraction(e.clientX, e.clientY)}
+                        onMouseMove={e => handleMoveInteraction(e.clientX, e.clientY)}
+                        onMouseUp={handleEndInteraction}
+                    />
+                </div>
+            );
+        };
+
+        // 3. Main App
+        const App = () => {
+            const [isPlaying, setIsPlaying] = useState(false);
+            const [gameImage, setGameImage] = useState(null);
+            
+            const startGame = (imageSrc) => {
+                setGameImage(imageSrc);
+                setIsPlaying(true);
+            };
+
+            const exitGame = () => {
+                setIsPlaying(false);
+            };
+
+            return (
+                <div className="w-full h-full relative">
+                    {isPlaying && gameImage ? (
+                        <GameCanvas ballImageSrc={gameImage} onExit={exitGame} />
+                    ) : (
+                        <WelcomeScreen onStart={startGame} existingImage={gameImage} />
+                    )}
+                </div>
+            );
+        };
+
+        // Initialize React Root
+        const rootElement = document.getElementById('root');
+        const root = ReactDOM.createRoot(rootElement);
+        root.render(<App />);
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
